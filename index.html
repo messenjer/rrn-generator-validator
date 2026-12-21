@@ -482,6 +482,9 @@
 
       // Random batch
       let batch = [];
+      // Numbers of the current batch already copied (raw form): their row
+      // stays highlighted until the next draw.
+      const copiedNumbers = new Set();
       const ICON_ATTRS =
         'xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
       const COPY_ICON = `<svg ${ICON_ATTRS}><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
@@ -503,6 +506,8 @@
         for (const r of batch) {
           const tr = document.createElement("tr");
           const number = shownNumber(r.rrn);
+          const copied = copiedNumbers.has(r.rrn);
+          if (copied) tr.className = "bg-success/10";
           // The Copy button sits next to the number: it copies the number only.
           const numberCell = document.createElement("td");
           numberCell.className = "whitespace-nowrap";
@@ -512,12 +517,19 @@
           const btn = document.createElement("button");
           btn.className = "btn btn-xs btn-ghost btn-square ml-1";
           btn.innerHTML = COPY_ICON;
-          btn.title = `Copy ${number}`;
-          btn.setAttribute("aria-label", `Copy ${number}`);
+          const setLabel = (isCopied) => {
+            const label = isCopied ? `Copied, copy ${number} again` : `Copy ${number}`;
+            btn.title = label;
+            btn.setAttribute("aria-label", label);
+          };
+          setLabel(copied);
           btn.onclick = () => {
             navigator.clipboard.writeText(number);
             showToast(`${number} copied!`);
-            // Show a check mark for a moment.
+            copiedNumbers.add(r.rrn);
+            tr.className = "bg-success/10";
+            setLabel(true);
+            // Check mark for a moment, then the copy icon comes back.
             btn.innerHTML = CHECK_ICON;
             btn.classList.add("text-success");
             setTimeout(() => {
@@ -549,6 +561,7 @@
 
       batchBtn.onclick = () => {
         batchError.textContent = "";
+        copiedNumbers.clear();
         const toAge = (el) => (el.value === "" ? undefined : Number(el.value));
         try {
           batch = randomBatch(readBatchCount(), {
@@ -568,10 +581,14 @@
       batchCopyAll.onclick = () => {
         navigator.clipboard.writeText(batch.map((r) => shownNumber(r.rrn)).join("\n"));
         showToast(`${batch.length} numbers copied!`);
+        batch.forEach((r) => copiedNumbers.add(r.rrn));
+        renderBatch();
       };
       batchCopyCsv.onclick = () => {
         navigator.clipboard.writeText(batchToCSV(batch));
         showToast("CSV copied!");
+        batch.forEach((r) => copiedNumbers.add(r.rrn));
+        renderBatch();
       };
 
       updateGeneratorControls();
