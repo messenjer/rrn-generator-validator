@@ -42,17 +42,23 @@
       <!-- Generator Section -->
       <div class="card bg-base-100 shadow-xl">
         <div class="card-body space-y-4">
-          <h2 class="card-title">Generate</h2>
+          <h2 class="card-title">Build a NISS</h2>
 
           <!-- Number type -->
-          <select id="rrnType" class="select w-full">
-            <option value="regular">Regular</option>
-            <option value="bis-known">Bis (gender known)</option>
-            <option value="bis-unknown">Bis (gender unknown)</option>
-          </select>
+          <label class="floating-label">
+            <span>Type</span>
+            <select id="rrnType" class="select w-full">
+              <option value="regular">Regular</option>
+              <option value="bis-known">Bis (gender known)</option>
+              <option value="bis-unknown">Bis (gender unknown)</option>
+            </select>
+          </label>
 
           <!-- Birthdate input -->
-          <input id="birthdate" type="date" class="input w-full" />
+          <label class="floating-label">
+            <span>Birth date</span>
+            <input id="birthdate" type="date" class="input w-full" />
+          </label>
 
           <!-- Unknown date parts (bis numbers only) -->
           <div id="bisOptions" class="flex gap-6 hidden">
@@ -68,18 +74,23 @@
 
           <!-- Counter and Gender -->
           <div class="grid grid-cols-2 gap-4">
-            <input
-              id="counter"
-              type="number"
-              min="1"
-              max="998"
-              placeholder="Counter (1-998)"
-              class="input w-full"
-            />
-            <select id="gender" class="select w-full">
-              <option value="M">Male</option>
-              <option value="F">Female</option>
-            </select>
+            <label class="floating-label">
+              <span>Counter (1-998)</span>
+              <input
+                id="counter"
+                type="number"
+                min="1"
+                max="998"
+                class="input w-full"
+              />
+            </label>
+            <label class="floating-label">
+              <span>Gender</span>
+              <select id="gender" class="select w-full">
+                <option value="M">Male</option>
+                <option value="F">Female</option>
+              </select>
+            </label>
           </div>
 
           <!-- Buttons -->
@@ -91,7 +102,10 @@
 
           <!-- Generated output -->
           <div class="flex gap-2">
-            <input id="generated" class="input w-full" readonly />
+            <label class="floating-label w-full">
+              <span>Generated NISS</span>
+              <input id="generated" class="input w-full" readonly />
+            </label>
             <button id="copyGen" class="btn btn-outline">Copy</button>
           </div>
         </div>
