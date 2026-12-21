@@ -45,19 +45,36 @@
             <button id="randomBtn" class="btn btn-accent">Random</button>
           </div>
 
+          <!-- Number type -->
+          <select id="rrnType" class="select w-full">
+            <option value="regular">Regular</option>
+            <option value="bis-known">Bis (gender known)</option>
+            <option value="bis-unknown">Bis (gender unknown)</option>
+          </select>
+
           <!-- Birthdate input -->
-          <input
-            id="birthdate"
-            type="date"
-            class="input w-full"
-          />
+          <input id="birthdate" type="date" class="input w-full" />
+
+          <!-- Unknown date parts (bis numbers only) -->
+          <div id="bisOptions" class="flex gap-6 hidden">
+            <label class="label">
+              <input id="unknownDay" type="checkbox" class="checkbox checkbox-sm" />
+              Unknown day
+            </label>
+            <label class="label">
+              <input id="unknownMonth" type="checkbox" class="checkbox checkbox-sm" />
+              Unknown month
+            </label>
+          </div>
 
           <!-- Counter and Gender -->
           <div class="grid grid-cols-2 gap-4">
             <input
               id="counter"
               type="number"
-              placeholder="Counter"
+              min="1"
+              max="998"
+              placeholder="Counter (1-998)"
               class="input w-full"
             />
             <select id="gender" class="select w-full">
@@ -75,11 +92,7 @@
 
           <!-- Generated output -->
           <div class="flex gap-2">
-            <input
-              id="generated"
-              class="input w-full"
-              readonly
-            />
+            <input id="generated" class="input w-full" readonly />
             <button id="copyGen" class="btn btn-outline">Copy</button>
           </div>
         </div>
@@ -93,14 +106,14 @@
             <input
               id="toValidate"
               type="text"
-              placeholder="Enter a number"
+              placeholder="e.g. 85.07.30-033.28"
               class="input w-full"
             />
           </div>
           <button id="validateBtn" class="btn btn-secondary w-full">
             Validate
           </button>
-          <div id="validationResult" class="text-lg font-semibold"></div>
+          <div id="validationResult" class="space-y-1"></div>
         </div>
       </div>
 
@@ -119,110 +132,251 @@
     <div id="toastContainer" class="toast toast-top toast-end z-50"></div>
 
     <script>
-      // Toast function
+      // --- rrn-logic:start ---
+      // Pure logic, no DOM access. test.mjs extracts and runs this block.
+
+      // Month offset added to the birth month, per number type.
+      const MONTH_OFFSETS = { regular: 0, "bis-unknown": 20, "bis-known": 40 };
+      const TYPE_LABELS = {
+        regular: "Regular",
+        "bis-known": "Bis (gender known)",
+        "bis-unknown": "Bis (gender unknown)",
+      };
+      const REASON_MESSAGES = {
+        format: "wrong format, expected 11 digits",
+        checksum: "check digits do not match",
+        date: "impossible birth date",
+        counter: "counter must be between 001 and 998",
+      };
+
+      // Check digits: 97 - (first 9 digits mod 97). For a birth in 2000 or
+      // later, a "2" is put in front of the 9 digits first.
+      function computeCheck(base, fullYear) {
+        const n = Number(base);
+        const value = fullYear >= 2000 ? (2000000000 + n) % 97 : n % 97;
+        return String(97 - value).padStart(2, "0");
+      }
+
+      function normalizeRRN(input) {
+        return String(input).replace(/[.\-\s]/g, "");
+      }
+
+      function isLeapYear(year) {
+        return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+      }
+
+      function daysInMonth(year, month) {
+        if (month === 2) return isLeapYear(year) ? 29 : 28;
+        return [4, 6, 9, 11].includes(month) ? 30 : 31;
+      }
+
+      // Counter parity carries the gender: odd = male, even = female.
+      // Keeps the counter within 1..998.
+      function adjustCounter(counter, gender) {
+        let c = Math.min(Math.max(Math.trunc(Number(counter)) || 1, 1), 998);
+        const wantOdd = gender === "M";
+        if ((c % 2 === 1) !== wantOdd) c = c < 998 ? c + 1 : c - 1;
+        return c;
+      }
+
+      // params: { type, year, month, day, counter, gender, unknownDay, unknownMonth }
+      // Returns the number without separators.
+      function generateRRN(params) {
+        const type = params.type || "regular";
+        const isBis = type !== "regular";
+        const month = isBis && params.unknownMonth ? 0 : Number(params.month);
+        const day = isBis && params.unknownDay ? 0 : Number(params.day);
+        const counter =
+          type === "bis-unknown"
+            ? Math.min(Math.max(Math.trunc(Number(params.counter)) || 1, 1), 998)
+            : adjustCounter(params.counter, params.gender);
+        const base =
+          String(params.year % 100).padStart(2, "0") +
+          String(month + MONTH_OFFSETS[type]).padStart(2, "0") +
+          String(day).padStart(2, "0") +
+          String(counter).padStart(3, "0");
+        return base + computeCheck(base, params.year);
+      }
+
+      function typeFromMonth(mm) {
+        if (mm >= 40 && mm <= 52) return "bis-known";
+        if (mm >= 20 && mm <= 32) return "bis-unknown";
+        if (mm >= 0 && mm <= 12) return "regular";
+        return null;
+      }
+
+      // Returns { valid, reason, message, rrn, type, typeLabel, year, month,
+      // day, counter, gender }. month and day are null when unknown (00),
+      // gender is "M", "F" or "unknown".
+      function validateRRN(input) {
+        const rrn = normalizeRRN(input);
+        const fail = (reason, extra) => ({
+          valid: false,
+          reason,
+          message: REASON_MESSAGES[reason],
+          rrn,
+          ...extra,
+        });
+        if (!/^[0-9]{11}$/.test(rrn)) return fail("format");
+
+        const base = rrn.slice(0, 9);
+        const check = rrn.slice(9);
+        const yy = Number(rrn.slice(0, 2));
+        // A base never gives the same check digits for both centuries.
+        const year = [1900 + yy, 2000 + yy].find(
+          (y) => computeCheck(base, y) === check,
+        );
+        if (year === undefined) return fail("checksum");
+
+        const mm = Number(rrn.slice(2, 4));
+        const dd = Number(rrn.slice(4, 6));
+        const counter = Number(rrn.slice(6, 9));
+        const type = typeFromMonth(mm);
+        if (!type) return fail("date", { year });
+
+        const month = mm - MONTH_OFFSETS[type];
+        const isBis = type !== "regular";
+        if (month === 0 && !isBis) return fail("date", { year });
+        if (dd === 0 && !isBis) return fail("date", { year });
+        const maxDay = month === 0 ? 31 : daysInMonth(year, month);
+        if (dd > maxDay) return fail("date", { year });
+
+        if (counter < 1 || counter > 998) return fail("counter", { year });
+
+        return {
+          valid: true,
+          reason: null,
+          message: "Valid",
+          rrn,
+          type,
+          typeLabel: TYPE_LABELS[type],
+          year,
+          month: month === 0 ? null : month,
+          day: dd === 0 ? null : dd,
+          counter,
+          gender:
+            type === "bis-unknown" ? "unknown" : counter % 2 === 1 ? "M" : "F",
+        };
+      }
+
+      function formatBirthDate(r) {
+        const part = (v) => (v === null ? "unknown" : String(v).padStart(2, "0"));
+        return `${part(r.day)}/${part(r.month)}/${r.year}`;
+      }
+
+      function randomInt(min, max) {
+        return Math.floor(Math.random() * (max - min + 1)) + min;
+      }
+
+      // Random parameters of any type, birth years from 1900 to this year.
+      function randomParams(now = new Date()) {
+        const types = Object.keys(MONTH_OFFSETS);
+        const type = types[randomInt(0, types.length - 1)];
+        const year = randomInt(1900, now.getFullYear());
+        const month = randomInt(1, 12);
+        const day = randomInt(1, daysInMonth(year, month));
+        const isBis = type !== "regular";
+        return {
+          type,
+          year,
+          month,
+          day,
+          counter: randomInt(1, 998),
+          gender: Math.random() < 0.5 ? "M" : "F",
+          unknownDay: isBis && Math.random() < 0.25,
+          unknownMonth: isBis && Math.random() < 0.25,
+        };
+      }
+      // --- rrn-logic:end ---
+
+      // UI
+
       function showToast(message) {
         const container = document.getElementById("toastContainer");
         const toast = document.createElement("div");
         toast.className = "alert alert-success";
         toast.textContent = message;
         container.appendChild(toast);
-        setTimeout(() => {
-          toast.remove();
-        }, 2000);
+        setTimeout(() => toast.remove(), 2000);
       }
 
-      // Clipboard helper
-      function copyToClipboard(text) {
-        navigator.clipboard.writeText(text);
+      function pad(v, len) {
+        return String(v).padStart(len, "0");
       }
 
-      // RRN computation
-      function computeCheck(base, fullYear) {
-        const n = Number(base);
-        const val = fullYear >= 2000 ? (2 * n) % 97 : n % 97;
-        return String(97 - val).padStart(2, "0");
+      function updateGeneratorControls() {
+        const type = rrnType.value;
+        bisOptions.classList.toggle("hidden", type === "regular");
+        gender.disabled = type === "bis-unknown";
       }
 
-      function generateRRN(year, month, day, counter, gender) {
-        const yy = String(year).slice(-2);
-        const mm = String(month).padStart(2, "0");
-        const dd = String(day).padStart(2, "0");
-        let c = Number(counter);
-        if (gender === "M" && c % 2 === 0) c += 1;
-        if (gender === "F" && c % 2 === 1) c += 1;
-        const counterStr = String(c).padStart(3, "0");
-        const base = yy + mm + dd + counterStr;
-        const check = computeCheck(base, year);
-        return base + check;
-      }
+      rrnType.onchange = updateGeneratorControls;
 
-      function validateRRN(rrn) {
-        if (!/^[0-9]{11}$/.test(rrn)) return false;
-        const base = rrn.slice(0, 9);
-        const check = rrn.slice(9);
-        const guessYear = Number(rrn.slice(0, 2));
-        const fullYear = guessYear >= 50 ? 1900 + guessYear : 2000 + guessYear;
-        return computeCheck(base, fullYear) === check;
-      }
-
-      function randomRRN() {
-        const year = Math.floor(Math.random() * 70) + 1950;
-        const month = Math.floor(Math.random() * 12) + 1;
-        const day = Math.floor(Math.random() * 28) + 1;
-        const counter = Math.floor(Math.random() * 998) + 1;
-        const gender = Math.random() < 0.5 ? "M" : "F";
-        return {
-          rrn: generateRRN(year, month, day, counter, gender),
-          year,
-          month,
-          day,
-          counter,
-          gender,
-        };
-      }
-
-      // Button events
       generateBtn.onclick = () => {
-        const dateVal = birthdate.value;
-        if (!dateVal || !counter.value || !gender.value) {
+        if (!birthdate.value || !counter.value) {
           generated.value = "Missing fields";
           return;
         }
-        const [yearVal, monthVal, dayVal] = dateVal.split("-").map(Number);
-        const counterVal = Number(counter.value);
-        const genderVal = gender.value;
-        generated.value = generateRRN(
-          yearVal,
-          monthVal,
-          dayVal,
-          counterVal,
-          genderVal,
-        );
+        const [year, month, day] = birthdate.value.split("-").map(Number);
+        generated.value = generateRRN({
+          type: rrnType.value,
+          year,
+          month,
+          day,
+          counter: counter.value,
+          gender: gender.value,
+          unknownDay: unknownDay.checked,
+          unknownMonth: unknownMonth.checked,
+        });
       };
 
       randomBtn.onclick = () => {
-        const r = randomRRN();
-        generated.value = r.rrn;
-        birthdate.value = `${r.year.toString().padStart(4, "0")}-${r.month.toString().padStart(2, "0")}-${r.day.toString().padStart(2, "0")}`;
-        counter.value = r.counter;
-        gender.value = r.gender;
+        const p = randomParams();
+        rrnType.value = p.type;
+        birthdate.value = `${pad(p.year, 4)}-${pad(p.month, 2)}-${pad(p.day, 2)}`;
+        unknownDay.checked = p.unknownDay;
+        unknownMonth.checked = p.unknownMonth;
+        gender.value = p.gender;
+        const rrn = generateRRN(p);
+        // Show the counter actually used (parity may have been adjusted).
+        counter.value = Number(rrn.slice(6, 9));
+        generated.value = rrn;
+        updateGeneratorControls();
       };
 
       copyGen.onclick = () => {
         if (generated.value.trim().length > 0) {
-          copyToClipboard(generated.value);
+          navigator.clipboard.writeText(generated.value);
           showToast("Generated RRN copied!");
         }
       };
 
+      function addLine(container, text, className) {
+        const line = document.createElement("div");
+        line.textContent = text;
+        if (className) line.className = className;
+        container.appendChild(line);
+      }
+
       validateBtn.onclick = () => {
-        const nr = toValidate.value.trim();
-        const ok = validateRRN(nr);
-        validationResult.textContent = ok ? "Valid" : "Invalid";
-        validationResult.className = ok
-          ? "text-success text-lg font-semibold"
-          : "text-error text-lg font-semibold";
+        const r = validateRRN(toValidate.value.trim());
+        validationResult.replaceChildren();
+        if (!r.valid) {
+          addLine(validationResult, `Invalid: ${r.message}`, "text-error text-lg font-semibold");
+          return;
+        }
+        const genderLabel = { M: "Male", F: "Female", unknown: "unknown" }[r.gender];
+        addLine(validationResult, "Valid", "text-success text-lg font-semibold");
+        addLine(validationResult, `Type: ${r.typeLabel}`);
+        addLine(validationResult, `Birth date: ${formatBirthDate(r)}`);
+        addLine(validationResult, `Gender: ${genderLabel}`);
       };
+
+      toValidate.onkeydown = (e) => {
+        if (e.key === "Enter") validateBtn.click();
+      };
+
+      updateGeneratorControls();
     </script>
   </body>
 </html>
