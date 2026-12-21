@@ -16,7 +16,7 @@ The number does not store the century. The validator tries both 19xx and 20xx, a
 
 ## Bis numbers
 
-Bis numbers are temporary NISS numbers, given by the BCSS / KSZ (Crossroads Bank for Social Security) to people who are not in the national register. They use the same layout and the same check digits, with an offset on the month:
+Bis numbers are temporary NISS numbers, given by the BCSS / KSZ (Crossroads Bank for Social Security) to people who are not in the national register. Testers often call them "temporary NISS" ("NISS temporaire"). The name is loose: a bis number does not expire, and NISS covers both national register numbers and bis numbers. A person who later enters the national register gets a regular number in place of the bis number. Bis numbers use the same layout and the same check digits, with an offset on the month:
 
 - **Month + 40**: the gender was known when the number was assigned (months 41 to 52).
 - **Month + 20**: the gender was unknown when the number was assigned (months 21 to 32). The counter parity does not carry a gender.
