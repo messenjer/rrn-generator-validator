@@ -10,10 +10,18 @@ const match = html.match(
 );
 if (!match) throw new Error("rrn-logic block not found in index.html");
 
-const { computeCheck, validateRRN, generateRRN, randomParams, formatBirthDate } =
-  vm.runInNewContext(
-    `${match[1]}\n;({ computeCheck, validateRRN, generateRRN, randomParams, formatBirthDate })`,
-  );
+const {
+  computeCheck,
+  validateRRN,
+  generateRRN,
+  randomParams,
+  randomBatch,
+  formatBirthDate,
+  formatWithSeparators,
+  batchToCSV,
+} = vm.runInNewContext(
+  `${match[1]}\n;({ computeCheck, validateRRN, generateRRN, randomParams, randomBatch, formatBirthDate, formatWithSeparators, batchToCSV })`,
+);
 
 // Reference check digits from the official rule, independent of the code
 // under test: 97 - (base mod 97), with a "2" in front of the base from 2000.
@@ -175,6 +183,77 @@ test("round trip: 1000 random numbers validate and decode to their parameters", 
     assert.ok(p.year >= 1900 && p.year <= new Date().getFullYear(), ctx);
   }
   assert.equal(types.size, 3, "all 3 types should be drawn");
+});
+
+// Exact age on `now` from a decoded result whose date was generated in full.
+function ageOn(now, { year, month, day }) {
+  const m = now.getMonth() + 1;
+  const before = m < month || (m === month && now.getDate() < day);
+  return now.getFullYear() - year - (before ? 1 : 0);
+}
+
+test("filters: type and gender are respected", () => {
+  for (let i = 0; i < 200; i++) {
+    const p = randomParams(new Date(), { type: "bis-known", gender: "F" });
+    assert.equal(p.type, "bis-known");
+    const r = validateRRN(generateRRN(p));
+    assert.equal(r.type, "bis-known");
+    assert.equal(r.gender, "F");
+  }
+});
+
+test("filters: a gender filter never draws a bis (gender unknown)", () => {
+  for (let i = 0; i < 200; i++) {
+    assert.notEqual(randomParams(new Date(), { gender: "M" }).type, "bis-unknown");
+  }
+});
+
+test("filters: age range is exact on the given date", () => {
+  const now = new Date(2026, 11, 21);
+  for (let i = 0; i < 500; i++) {
+    const p = randomParams(now, { minAge: 18, maxAge: 18 });
+    const age = ageOn(now, p);
+    assert.equal(age, 18, JSON.stringify(p));
+  }
+});
+
+test("filters: default range has no birth date in the future", () => {
+  const now = new Date(2026, 0, 15);
+  for (let i = 0; i < 2000; i++) {
+    const p = randomParams(now);
+    assert.ok(ageOn(now, p) >= 0, JSON.stringify(p));
+    assert.ok(p.year >= 1900);
+  }
+});
+
+test("filters: impossible combinations throw a RangeError", () => {
+  const now = new Date(2026, 11, 21);
+  const isRangeError = (e) => e.name === "RangeError";
+  assert.throws(() => randomParams(now, { type: "bis-unknown", gender: "M" }), isRangeError);
+  assert.throws(() => randomParams(now, { minAge: 40, maxAge: 30 }), isRangeError);
+  assert.throws(() => randomParams(now, { minAge: 200, maxAge: 300 }), isRangeError);
+});
+
+test("randomBatch: count, uniqueness, all valid", () => {
+  const results = randomBatch(50, { type: "regular" });
+  assert.equal(results.length, 50);
+  assert.equal(new Set(results.map((r) => r.rrn)).size, 50);
+  for (const r of results) {
+    assert.equal(r.valid, true);
+    assert.equal(r.type, "regular");
+  }
+});
+
+test("formatWithSeparators", () => {
+  assert.equal(formatWithSeparators("85073003328"), "85.07.30-033.28");
+});
+
+test("batchToCSV", () => {
+  const csv = batchToCSV([validateRRN("85073003328"), validateRRN(withCheck("854000001", 1985))]);
+  assert.equal(
+    csv,
+    "number,type,birth_date,gender\n85073003328,regular,30/07/1985,M\n85400000127,bis-known,unknown/unknown/1985,M",
+  );
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

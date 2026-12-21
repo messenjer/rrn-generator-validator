@@ -4,6 +4,8 @@ A single-page tool (`index.html`, no build) to generate test Belgian national re
 
 Open `index.html` in a browser. Run the tests with `node test.mjs` (no dependencies).
 
+The Random batch section draws up to 100 distinct numbers at once, filtered by type, gender and age, and copies them one per line or as CSV.
+
 ## Number layout
 
 `YY MM DD CCC KK`: birth year, month and day, a counter, and two check digits. The counter runs from 001 to 998: odd for a man, even for a woman. The validator accepts dots, dashes and spaces, as in `85.07.30-033.28`.

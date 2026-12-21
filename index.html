@@ -26,7 +26,7 @@
   </head>
 
   <body class="min-h-screen bg-base-200 flex flex-col items-center p-6">
-    <div class="max-w-xl w-full space-y-6">
+    <div class="max-w-2xl w-full space-y-6">
       <!-- Header with Dark Mode Toggle -->
       <div class="flex justify-between items-center">
         <h1 class="text-3xl font-bold text-center flex-1">
@@ -42,10 +42,7 @@
       <!-- Generator Section -->
       <div class="card bg-base-100 shadow-xl">
         <div class="card-body space-y-4">
-          <div class="flex justify-between items-center">
-            <h2 class="card-title">Generate</h2>
-            <button id="randomBtn" class="btn btn-accent">Random</button>
-          </div>
+          <h2 class="card-title">Generate</h2>
 
           <!-- Number type -->
           <select id="rrnType" class="select w-full">
@@ -96,6 +93,70 @@
           <div class="flex gap-2">
             <input id="generated" class="input w-full" readonly />
             <button id="copyGen" class="btn btn-outline">Copy</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Random batch Section -->
+      <div class="card bg-base-100 shadow-xl">
+        <div class="card-body space-y-4">
+          <h2 class="card-title">Random batch</h2>
+
+          <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            <label class="floating-label">
+              <span>Count</span>
+              <input id="batchCount" type="number" min="1" max="100" value="5" class="input w-full" />
+            </label>
+            <label class="floating-label">
+              <span>Type</span>
+              <select id="batchType" class="select w-full">
+                <option value="any">Any type</option>
+                <option value="regular" selected>Regular</option>
+                <option value="bis-known">Bis (gender known)</option>
+                <option value="bis-unknown">Bis (gender unknown)</option>
+              </select>
+            </label>
+            <label class="floating-label">
+              <span>Gender</span>
+              <select id="batchGender" class="select w-full">
+                <option value="any">Any gender</option>
+                <option value="M">Male</option>
+                <option value="F">Female</option>
+              </select>
+            </label>
+            <label class="floating-label">
+              <span>Min age</span>
+              <input id="batchMinAge" type="number" min="0" value="0" class="input w-full" />
+            </label>
+            <label class="floating-label">
+              <span>Max age</span>
+              <input id="batchMaxAge" type="number" min="0" class="input w-full" />
+            </label>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="join">
+              <input class="join-item btn btn-sm" type="radio" name="batchFormat" value="raw" aria-label="85073003328" checked />
+              <input class="join-item btn btn-sm" type="radio" name="batchFormat" value="separators" aria-label="85.07.30-033.28" />
+            </div>
+            <button id="batchBtn" class="btn btn-accent">Generate 5</button>
+          </div>
+
+          <div id="batchError" class="text-error font-semibold empty:hidden"></div>
+
+          <div id="batchResults" class="hidden space-y-2">
+            <div class="overflow-x-auto rounded-box border border-base-300">
+              <table class="table table-sm">
+                <thead>
+                  <tr><th>Number</th><th>Type</th><th>Birth date</th><th>Gender</th></tr>
+                </thead>
+                <tbody id="batchRows"></tbody>
+              </table>
+            </div>
+            <div class="flex justify-end gap-2">
+              <button id="batchCopyCsv" class="btn btn-sm btn-ghost">Copy as CSV</button>
+              <button id="batchCopyAll" class="btn btn-sm btn-outline">Copy all</button>
+            </div>
           </div>
         </div>
       </div>
@@ -272,24 +333,79 @@
         return Math.floor(Math.random() * (max - min + 1)) + min;
       }
 
-      // Random parameters of any type, birth years from 1900 to this year.
-      function randomParams(now = new Date()) {
-        const types = Object.keys(MONTH_OFFSETS);
-        const type = types[randomInt(0, types.length - 1)];
-        const year = randomInt(1900, now.getFullYear());
-        const month = randomInt(1, 12);
-        const day = randomInt(1, daysInMonth(year, month));
-        const isBis = type !== "regular";
-        return {
-          type,
-          year,
-          month,
-          day,
-          counter: randomInt(1, 998),
-          gender: Math.random() < 0.5 ? "M" : "F",
-          unknownDay: isBis && Math.random() < 0.25,
-          unknownMonth: isBis && Math.random() < 0.25,
-        };
+      // Age in full years on the date `now`.
+      function ageOn(now, year, month, day) {
+        const m = now.getMonth() + 1;
+        const before = m < month || (m === month && now.getDate() < day);
+        return now.getFullYear() - year - (before ? 1 : 0);
+      }
+
+      // Random generation parameters. Birth dates run from 1900 to `now`.
+      // filters (all optional): type ("any" or a type), gender ("any", "M",
+      // "F"), minAge, maxAge. A gender filter excludes bis (gender unknown).
+      // Throws a RangeError when no number fits the filters.
+      function randomParams(now = new Date(), filters = {}) {
+        const pick = (v) => (v === undefined || v === "any" ? null : v);
+        const type = pick(filters.type);
+        const gender = pick(filters.gender);
+        const minAge = filters.minAge ?? 0;
+        const maxAge = filters.maxAge ?? now.getFullYear() - 1900;
+
+        let types = type ? [type] : Object.keys(MONTH_OFFSETS);
+        if (gender) types = types.filter((t) => t !== "bis-unknown");
+        if (types.length === 0)
+          throw new RangeError("A bis (gender unknown) number has no gender");
+        if (minAge > maxAge)
+          throw new RangeError("Min age is greater than max age");
+        const fromYear = Math.max(1900, now.getFullYear() - maxAge - 1);
+        const toYear = now.getFullYear() - minAge;
+        if (toYear < 1900)
+          throw new RangeError("No birth date from 1900 fits this age range");
+
+        for (let i = 0; i < 1000; i++) {
+          const year = randomInt(fromYear, toYear);
+          const month = randomInt(1, 12);
+          const day = randomInt(1, daysInMonth(year, month));
+          const age = ageOn(now, year, month, day);
+          if (age < minAge || age > maxAge) continue;
+          const t = types[randomInt(0, types.length - 1)];
+          const isBis = t !== "regular";
+          return {
+            type: t,
+            year,
+            month,
+            day,
+            counter: randomInt(1, 998),
+            gender: gender || (Math.random() < 0.5 ? "M" : "F"),
+            unknownDay: isBis && Math.random() < 0.25,
+            unknownMonth: isBis && Math.random() < 0.25,
+          };
+        }
+        throw new RangeError("No birth date from 1900 fits this age range");
+      }
+
+      // `count` distinct random numbers, decoded (validateRRN results).
+      function randomBatch(count, filters = {}, now = new Date()) {
+        const seen = new Set();
+        const results = [];
+        for (let i = 0; results.length < count && i < count * 100; i++) {
+          const rrn = generateRRN(randomParams(now, filters));
+          if (seen.has(rrn)) continue;
+          seen.add(rrn);
+          results.push(validateRRN(rrn));
+        }
+        return results;
+      }
+
+      function formatWithSeparators(rrn) {
+        return `${rrn.slice(0, 2)}.${rrn.slice(2, 4)}.${rrn.slice(4, 6)}-${rrn.slice(6, 9)}.${rrn.slice(9)}`;
+      }
+
+      function batchToCSV(results) {
+        const rows = results.map((r) =>
+          [r.rrn, r.type, formatBirthDate(r), r.gender].join(","),
+        );
+        return ["number,type,birth_date,gender", ...rows].join("\n");
       }
       // --- rrn-logic:end ---
 
@@ -302,10 +418,6 @@
         toast.textContent = message;
         container.appendChild(toast);
         setTimeout(() => toast.remove(), 2000);
-      }
-
-      function pad(v, len) {
-        return String(v).padStart(len, "0");
       }
 
       function updateGeneratorControls() {
@@ -332,20 +444,6 @@
           unknownDay: unknownDay.checked,
           unknownMonth: unknownMonth.checked,
         });
-      };
-
-      randomBtn.onclick = () => {
-        const p = randomParams();
-        rrnType.value = p.type;
-        birthdate.value = `${pad(p.year, 4)}-${pad(p.month, 2)}-${pad(p.day, 2)}`;
-        unknownDay.checked = p.unknownDay;
-        unknownMonth.checked = p.unknownMonth;
-        gender.value = p.gender;
-        const rrn = generateRRN(p);
-        // Show the counter actually used (parity may have been adjusted).
-        counter.value = Number(rrn.slice(6, 9));
-        generated.value = rrn;
-        updateGeneratorControls();
       };
 
       copyGen.onclick = () => {
@@ -381,6 +479,100 @@
       };
 
       new Maska.MaskInput("#toValidate");
+
+      // Random batch
+      let batch = [];
+      const ICON_ATTRS =
+        'xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
+      const COPY_ICON = `<svg ${ICON_ATTRS}><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
+      const CHECK_ICON = `<svg ${ICON_ATTRS}><path d="M20 6 9 17l-5-5"/></svg>`;
+      const GENDER_LABELS = { M: "Male", F: "Female", unknown: "unknown" };
+      batchMaxAge.value = new Date().getFullYear() - 1900;
+
+      function readBatchCount() {
+        return Math.min(Math.max(Math.trunc(Number(batchCount.value)) || 1, 1), 100);
+      }
+
+      function shownNumber(rrn) {
+        const format = document.querySelector('input[name="batchFormat"]:checked').value;
+        return format === "separators" ? formatWithSeparators(rrn) : rrn;
+      }
+
+      function renderBatch() {
+        batchRows.replaceChildren();
+        for (const r of batch) {
+          const tr = document.createElement("tr");
+          const number = shownNumber(r.rrn);
+          // The Copy button sits next to the number: it copies the number only.
+          const numberCell = document.createElement("td");
+          numberCell.className = "whitespace-nowrap";
+          const numberText = document.createElement("span");
+          numberText.className = "font-mono";
+          numberText.textContent = number;
+          const btn = document.createElement("button");
+          btn.className = "btn btn-xs btn-ghost btn-square ml-1";
+          btn.innerHTML = COPY_ICON;
+          btn.title = `Copy ${number}`;
+          btn.setAttribute("aria-label", `Copy ${number}`);
+          btn.onclick = () => {
+            navigator.clipboard.writeText(number);
+            showToast(`${number} copied!`);
+            // Show a check mark for a moment.
+            btn.innerHTML = CHECK_ICON;
+            btn.classList.add("text-success");
+            setTimeout(() => {
+              btn.innerHTML = COPY_ICON;
+              btn.classList.remove("text-success");
+            }, 1500);
+          };
+          numberCell.append(numberText, btn);
+          tr.appendChild(numberCell);
+          for (const text of [r.typeLabel, formatBirthDate(r), GENDER_LABELS[r.gender]]) {
+            const td = document.createElement("td");
+            td.textContent = text;
+            tr.appendChild(td);
+          }
+          batchRows.appendChild(tr);
+        }
+        batchResults.classList.toggle("hidden", batch.length === 0);
+      }
+
+      batchCount.oninput = () => {
+        batchBtn.textContent = `Generate ${readBatchCount()}`;
+      };
+      batchType.onchange = () => {
+        batchGender.disabled = batchType.value === "bis-unknown";
+      };
+      document
+        .querySelectorAll('input[name="batchFormat"]')
+        .forEach((el) => (el.onchange = renderBatch));
+
+      batchBtn.onclick = () => {
+        batchError.textContent = "";
+        const toAge = (el) => (el.value === "" ? undefined : Number(el.value));
+        try {
+          batch = randomBatch(readBatchCount(), {
+            type: batchType.value,
+            gender: batchGender.disabled ? "any" : batchGender.value,
+            minAge: toAge(batchMinAge),
+            maxAge: toAge(batchMaxAge),
+          });
+        } catch (err) {
+          if (!(err instanceof RangeError)) throw err;
+          batch = [];
+          batchError.textContent = err.message;
+        }
+        renderBatch();
+      };
+
+      batchCopyAll.onclick = () => {
+        navigator.clipboard.writeText(batch.map((r) => shownNumber(r.rrn)).join("\n"));
+        showToast(`${batch.length} numbers copied!`);
+      };
+      batchCopyCsv.onclick = () => {
+        navigator.clipboard.writeText(batchToCSV(batch));
+        showToast("CSV copied!");
+      };
 
       updateGeneratorControls();
     </script>
